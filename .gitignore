@@ -35,12 +35,14 @@ Release/
 *.launch
 
 # ==============================
-# CMake
+# CMake, CTest, SDK and generated release files
 # ==============================
 build/
 out/
 CMakeFiles/
+Testing/
 CMakeCache.txt
+CTestTestfile.cmake
 cmake_install.cmake
 compile_commands.json
 CMakeUserPresets.json

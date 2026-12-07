@@ -1,4 +1,6 @@
 * text=auto
+.gitattributes text eol=lf
+.gitignore text eol=lf
 
 *.c text eol=lf
 *.h text eol=lf
@@ -12,6 +14,10 @@
 CMakeLists.txt text eol=lf
 *.sh text eol=lf
 *.md text eol=lf
+*.json text eol=lf
+*.hex text eol=lf
+*.map text eol=lf
+SHA256SUMS.txt text eol=lf
 
 *.bat text eol=crlf
 *.cmd text eol=crlf

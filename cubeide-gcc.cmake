@@ -1,22 +1,21 @@
-# CMake toolchain definition for STM32CubeIDE
-
-set (CMAKE_SYSTEM_PROCESSOR "arm" CACHE STRING "")
-set (CMAKE_SYSTEM_NAME "Generic" CACHE STRING "")
-
-# Skip link step during toolchain validation.
+set(CMAKE_SYSTEM_NAME Generic)
+set(CMAKE_SYSTEM_PROCESSOR arm)
 set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
 
-# Specify toolchain. NOTE When building from inside STM32CubeIDE the location of the toolchain is resolved by the "MCU Toolchain" project setting (via PATH).  
-set(TOOLCHAIN_PREFIX   "arm-none-eabi-")
-set(CMAKE_C_COMPILER   "${TOOLCHAIN_PREFIX}gcc")
-set(CMAKE_ASM_COMPILER "${TOOLCHAIN_PREFIX}gcc")
-set(CMAKE_CXX_COMPILER "${TOOLCHAIN_PREFIX}g++")
-set(CMAKE_AR           "${TOOLCHAIN_PREFIX}ar")
-set(CMAKE_LINKER       "${TOOLCHAIN_PREFIX}ld")
-set(CMAKE_OBJCOPY      "${TOOLCHAIN_PREFIX}objcopy")
-set(CMAKE_RANLIB       "${TOOLCHAIN_PREFIX}ranlib")
-set(CMAKE_SIZE         "${TOOLCHAIN_PREFIX}size")
-set(CMAKE_STRIP        "${TOOLCHAIN_PREFIX}strip")
+set(ARM_GNU_TOOLCHAIN_BIN "" CACHE PATH "Directory containing the complete Arm GNU Toolchain")
+list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES ARM_GNU_TOOLCHAIN_BIN)
+if(ARM_GNU_TOOLCHAIN_BIN)
+    set(arm_gcc "${ARM_GNU_TOOLCHAIN_BIN}/arm-none-eabi-gcc")
+else()
+    find_program(arm_gcc arm-none-eabi-gcc REQUIRED)
+endif()
+get_filename_component(arm_bin "${arm_gcc}" DIRECTORY)
+set(CMAKE_C_COMPILER "${arm_gcc}")
+set(CMAKE_ASM_COMPILER "${arm_gcc}")
+set(CMAKE_AR "${arm_bin}/arm-none-eabi-ar")
+set(CMAKE_RANLIB "${arm_bin}/arm-none-eabi-ranlib")
+set(CMAKE_OBJCOPY "${arm_bin}/arm-none-eabi-objcopy")
+set(CMAKE_SIZE "${arm_bin}/arm-none-eabi-size")
 
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
 set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)

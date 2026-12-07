@@ -37,8 +37,8 @@ ENTRY(Reset_Handler)
 /* Highest address of the user mode stack */
 _estack = ORIGIN(RAM_D1) + LENGTH(RAM_D1);    /* end of RAM */
 /* Generate a link error if heap and stack don't fit into RAM */
-_Min_Heap_Size = 0x200;      /* required amount of heap  */
-_Min_Stack_Size = 0x400; /* required amount of stack */
+_Min_Heap_Size = 0x0;      /* required amount of heap  */
+_Min_Stack_Size = 0x4000; /* required amount of stack */
 
 /* Specify the memory areas */
 MEMORY
@@ -155,6 +155,22 @@ SECTIONS
     __bss_end__ = _ebss;
   } >RAM_D1
 
+  /* DMA1 can reach AXI SRAM. Keep buffers aligned and outside startup zeroing. */
+  .dma (NOLOAD) :
+  {
+    . = ALIGN(32);
+    *(.dma .dma.*)
+    . = ALIGN(32);
+  } >RAM_D1
+
+  ASSERT(SIZEOF(.dma) == 0 ||
+         ((ADDR(.dma) & 31) == 0 && (SIZEOF(.dma) & 31) == 0 &&
+          ADDR(.dma) >= ORIGIN(RAM_D1) && ADDR(.dma) + SIZEOF(.dma) <= ORIGIN(RAM_D1) + LENGTH(RAM_D1)),
+         "DMA buffers must occupy whole 32-byte lines in AXI SRAM")
+
+  _flash_used = LOADADDR(.data) + SIZEOF(.data) - ORIGIN(FLASH);
+  _ram_d1_free = LENGTH(RAM_D1) - (ADDR(._user_heap_stack) + SIZEOF(._user_heap_stack) - ORIGIN(RAM_D1));
+
   /* User_heap_stack section, used to check that there is enough RAM left */
   ._user_heap_stack :
   {
@@ -165,14 +181,6 @@ SECTIONS
     . = . + _Min_Stack_Size;
     . = ALIGN(8);
   } >RAM_D1
-
-  /* Remove information from the standard libraries */
-  /DISCARD/ :
-  {
-    libc.a ( * )
-    libm.a ( * )
-    libgcc.a ( * )
-  }
 
   .ARM.attributes 0 : { *(.ARM.attributes) }
 }

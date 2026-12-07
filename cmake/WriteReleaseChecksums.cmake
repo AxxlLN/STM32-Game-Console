@@ -1,0 +1,6 @@
+set(manifest "")
+foreach(name IN ITEMS portableconsole.elf portableconsole.hex portableconsole.bin portableconsole.map)
+    file(SHA256 "${ARTIFACT_DIR}/${name}" hash)
+    string(APPEND manifest "${hash}  ${name}\n")
+endforeach()
+file(WRITE "${ARTIFACT_DIR}/SHA256SUMS.txt" "${manifest}")

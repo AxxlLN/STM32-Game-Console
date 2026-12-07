@@ -1,1 +1,1 @@
-# STM32-Game-Console
+# STM32 Game Console
