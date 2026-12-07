@@ -1,0 +1,86 @@
+# ==============================
+# macOS
+# ==============================
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# ==============================
+# Windows
+# ==============================
+Thumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# ==============================
+# JetBrains / CLion
+# ==============================
+.idea/
+*.iml
+cmake-build-*/
+
+# ==============================
+# VS Code
+# ==============================
+.vscode/
+
+# ==============================
+# STM32CubeIDE
+# ==============================
+.metadata/
+.settings/
+Debug/
+Release/
+*.launch
+
+# ==============================
+# CMake
+# ==============================
+build/
+out/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+compile_commands.json
+CMakeUserPresets.json
+.ninja_deps
+.ninja_log
+build.ninja
+
+# ==============================
+# Compilation artifacts
+# ==============================
+*.o
+*.obj
+*.d
+*.a
+*.elf
+*.hex
+*.bin
+*.map
+*.list
+*.su
+*.srec
+
+# ==============================
+# Logs and temporary files
+# ==============================
+*.log
+*.tmp
+*.bak
+*.swp
+*~
+
+# ==============================
+# Python
+# ==============================
+__pycache__/
+.venv/
+*.pyc
+
+# ==============================
+# Local configuration
+# ==============================
+.env
+.env.local
