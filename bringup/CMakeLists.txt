@@ -19,9 +19,17 @@ set(output "${CMAKE_BINARY_DIR}/${image}")
 if(CONSOLE_INTEGRATED)
     set(image portableconsole)
     set(output "${CMAKE_BINARY_DIR}/${image}")
-    set(linker "${CMAKE_CURRENT_SOURCE_DIR}/storage/memory.ld")
+    set(linker "${PROJECT_SOURCE_DIR}/system/memory.ld")
+    set(arch -mcpu=cortex-m7 -mthumb -mfpu=fpv5-d16 -mfloat-abi=hard)
+    set(kernel "${PROJECT_SOURCE_DIR}/third_party/FreeRTOS-Kernel")
+    set(port "${kernel}/portable/GCC/ARM_CM4F")
     add_executable(${image} startup.S platform.c
-        ../firmware/platform.c ../firmware/application.c ../firmware/storage_diagnostics.c)
+        ../firmware/platform.c ../firmware/application.c ../firmware/storage_diagnostics.c
+        ../system/system_core.c ../system/storage_task.c
+        "${kernel}/tasks.c" "${kernel}/queue.c" "${kernel}/list.c" "${port}/port.c")
+    target_include_directories(${image} PRIVATE "${PROJECT_SOURCE_DIR}/system")
+    target_include_directories(${image} SYSTEM PRIVATE "${kernel}/include" "${port}")
+    target_compile_definitions(${image} PRIVATE CONSOLE_RTOS=1)
     target_compile_definitions(${image} PRIVATE FW_VERSION="${FIRMWARE_VERSION}")
     file(REAL_PATH "${CMAKE_SOURCE_DIR}" real_source)
     file(REAL_PATH "${CMAKE_BINARY_DIR}" real_binary)
@@ -160,8 +168,10 @@ if(CONSOLE_INTEGRATED OR image STREQUAL "14-graphics-dma2d-test" OR image STREQU
         "${graphics}/src/graphics_framebuffer.c" "${graphics}/src/graphics_primitives.c"
         "${graphics}/src/graphics_dma2d.c")
     target_link_libraries(${image} PRIVATE gcc)
-    set_source_files_properties(performance_clock/validate.c PROPERTIES
-        COMPILE_OPTIONS "-mfloat-abi=softfp;-mfpu=fpv5-d16")
+    if(NOT CONSOLE_INTEGRATED)
+        set_source_files_properties(performance_clock/validate.c PROPERTIES
+            COMPILE_OPTIONS "-mfloat-abi=softfp;-mfpu=fpv5-d16")
+    endif()
 endif()
 if(CONSOLE_INTEGRATED OR image STREQUAL "15-input-rgb-test" OR image STREQUAL "16-storage-sdmmc-test")
     option(INPUT_RGB_ACTIVE_LOW "Invert PE7-PE9 for a common-anode RGB LED" OFF)

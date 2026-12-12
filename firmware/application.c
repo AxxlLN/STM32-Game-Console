@@ -1,27 +1,32 @@
 #include "platform.h"
 #include "diagnostic_policy.h"
 #include "storage_diagnostics.h"
+#include "system_core.h"
+#include "record.h"
+#include "FreeRTOS.h"
+#include "task.h"
 #include "../bringup/display_highspeed/highspeed.h"
 #include <string.h>
 
-enum { SYSTEM, DISPLAY, GRAPHICS, INPUT, RGB, CARD, BROWSER, BENCH, COMBINED, PAGE_COUNT };
+enum { SYSTEM, DISPLAY, GRAPHICS, INPUT, RGB, CARD, BROWSER, BENCH, COMBINED, RTOS, PAGE_COUNT };
 static const char *const labels[]={"SYSTEM INFORMATION","DISPLAY TEST","GRAPHICS TEST","INPUT TEST","RGB TEST",
-    "SD CARD INFORMATION","FILE BROWSER","STORAGE BENCHMARK","COMBINED LOAD"};
+    "SD CARD INFORMATION","FILE BROWSER","STORAGE BENCHMARK","COMBINED RTOS LOAD","RTOS INFORMATION"};
 static const char *const names[]={"UP","DOWN","LEFT","RIGHT","A","B","START","SELECT","L","R"};
 static const uint8_t colors[]={0,RGB_R,RGB_G,RGB_B,RGB_R|RGB_G,RGB_R|RGB_B,RGB_G|RGB_B,RGB_ALL};
 static const char *const color_names[]={"OFF","RED","GREEN","BLUE","YELLOW","MAGENTA","CYAN","WHITE"};
 static const enum HighPattern patterns[]={HIGH_RED,HIGH_GREEN,HIGH_BLUE,HIGH_WHITE,HIGH_BLACK,HIGH_BARS,HIGH_CHECKER1};
 static volatile ConsoleDiagnostics *const diag=&console_diagnostics;
-static unsigned page=PAGE_COUNT, menu, pattern, color;
+static unsigned page=PAGE_COUNT, menu, pattern, color, rtos_page;
 static WriteConsent consent;
 static bool dirty=true, mount_pending=true;
 static uint32_t last_input_mask;
-static StorageVolume volume;
+static SystemStorageView storage_view;
+static bool combined;
 static const uint32_t ink=0xffeaf1ffU, background=0xff112139U, accent=0xff77e4b7U;
 
 static void line(GfxSurface *surface,unsigned row,const char *text)
 {
-    gfx_text(surface,8,42+(int)row*16,text,1,ink);
+    gfx_text(surface,8,42+(int)row*15,text,1,ink);
 }
 static void number(GfxSurface *surface,unsigned row,const char *label,uint32_t value)
 {
@@ -38,22 +43,22 @@ static void number(GfxSurface *surface,unsigned row,const char *label,uint32_t v
 static void draw_menu(GfxSurface *s)
 {
     for (unsigned i=0;i<PAGE_COUNT;++i) {
-        if (i==menu) gfx_rect(s,(GfxRect){4,39+(int)i*16,312,14},0xff17585aU,true);
+        if (i==menu) gfx_rect(s,(GfxRect){4,39+(int)i*15,312,14},0xff17585aU,true);
         line(s,i,labels[i]);
     }
-    line(s,10,diag->mounted?"SD READY   A: OPEN":"SD NOT MOUNTED   A: OPEN");
+    line(s,11,diag->mounted?"SD READY   A: OPEN":"SD NOT MOUNTED   A: OPEN");
 }
 
 static void draw_card(GfxSurface *s)
 {
-    const StorageCard *card=storage_get_info();
+    const StorageCard *card=&storage_view.card;
     line(s,0,diag->mounted?(diag->filesystem==32?"FAT32 MOUNTED":"FAT16 MOUNTED"):"NOT MOUNTED");
     line(s,1,card->product);
     number(s,2,"SECTORS ",card->sectors);
     number(s,3,"SIZE MiB ",card->sectors/2048U);
     number(s,4,"CLOCK Hz ",card->sd_hz);
     number(s,5,"BUS WIDTH ",card->bus_width);
-    if (volume.free_valid) number(s,6,"FREE MiB ",(uint32_t)(volume.free_bytes>>20));
+    if (storage_view.volume.free_valid) number(s,6,"FREE MiB ",(uint32_t)(storage_view.volume.free_bytes>>20));
     else line(s,6,"FREE SPACE UNKNOWN");
     line(s,8,"A: REMOUNT   RIGHT: SCAN FREE SPACE");
 }
@@ -74,7 +79,7 @@ static void draw_input(GfxSurface *s)
 }
 static void draw_page(GfxSurface *s)
 {
-    const StorageEntry *entry=console_browser_entry();
+    const StorageEntry *entry=storage_view.entry_valid?&storage_view.entry:NULL;
     switch (page) {
     case SYSTEM:
         line(s,0,FW_VERSION);
@@ -100,7 +105,7 @@ static void draw_page(GfxSurface *s)
         break;
     case CARD: draw_card(s); break;
     case BROWSER:
-        line(s,0,console_browser_path());
+        line(s,0,storage_view.directory);
         if (entry) {
             line(s,2,entry->directory?"DIRECTORY":"FILE");
             line(s,3,entry->name);
@@ -109,14 +114,14 @@ static void draw_page(GfxSurface *s)
         line(s,6,"DOWN: NEXT   UP: REWIND   LEFT: PARENT");
         line(s,7,"A: OPEN DIRECTORY OR SELECT FILE");
         line(s,8,"SELECTED FILE");
-        line(s,9,console_selected_path());
+        line(s,9,storage_view.selected);
         break;
     case BENCH:
-        line(s,0,*console_selected_path()?console_selected_path():"SELECT FILE IN BROWSER");
+        line(s,0,*storage_view.selected?storage_view.selected:"SELECT FILE IN BROWSER");
         if (consent.presses) {
             line(s,2,"CREATE AND WRITE A NEW 4 MiB TEMP FILE?");
             line(s,3,"A: CONFIRM   B: CANCEL");
-        } else if (console_sd_job()==CONSOLE_SD_WRITE || console_sd_job()==CONSOLE_SD_VERIFY) {
+        } else if (storage_view.job==CONSOLE_SD_WRITE || storage_view.job==CONSOLE_SD_VERIFY) {
             line(s,2,"WRITING / VERIFYING. PLEASE WAIT.");
         } else {
             line(s,2,"A: READ   RIGHT: REQUEST WRITE");
@@ -131,7 +136,7 @@ static void draw_page(GfxSurface *s)
         }
         break;
     case COMBINED:
-        line(s,0,*console_selected_path()?console_selected_path():"SELECT FILE IN BROWSER");
+        line(s,0,*storage_view.selected?storage_view.selected:"SELECT FILE IN BROWSER");
         line(s,1,"A: START (FILE >= 4 MiB)   B: STOP");
         number(s,3,"FULL FRAMES ",diag->frames);
         number(s,4,"PIPELINE milliFPS ",diag->pipeline_fps_milli);
@@ -139,13 +144,40 @@ static void draw_page(GfxSurface *s)
         number(s,6,"POLL MISSES ",diag->missed);
         number(s,7,"FRAME INTEGRITY MASK ",diag->frame_integrity);
         break;
+    case RTOS: {
+        static const char *const stack_labels[]={
+            "INPUT P4 UNUSED WORDS ", "GRAPHICS P3 UNUSED WORDS ", "STORAGE P2 UNUSED WORDS ",
+            "SYSTEM P1 UNUSED WORDS ", "IDLE P0 UNUSED WORDS "};
+        line(s,0,"FreeRTOS " tskKERNEL_VERSION_NUMBER);
+        if (!rtos_page) {
+            line(s,1,system_record.scheduler==taskSCHEDULER_RUNNING?"SCHEDULER RUNNING":"SCHEDULER NOT RUNNING");
+            number(s,2,"CPU Hz ",system_record.cpu_hz);
+            number(s,3,"UPTIME ms ",system_record.uptime);
+            number(s,4,"TASKS ",system_record.tasks);
+            for (unsigned i=0;i<SYS_TASK_COUNT;++i)
+                number(s,5+i,stack_labels[i],system_record.high_water[i]);
+            line(s,10,"RIGHT: LOAD / ERRORS");
+        } else {
+            number(s,1,"INPUT milliHz ",system_record.input_hz_milli);
+            number(s,2,"PIPELINE milliFPS ",diag->pipeline_fps_milli);
+            number(s,3,"IDLE ENTRIES ",system_record.idle_entries);
+            line(s,4,diag->mounted?"STORAGE MOUNTED":"STORAGE NOT MOUNTED");
+            number(s,5,"SD / IDMA ERRORS ",system_record.sd_errors+system_record.idma_errors);
+            number(s,6,"SPI / DMA2D ERRORS ",system_record.spi_errors+system_record.dma2d_errors);
+            number(s,7,"INPUT QUEUE OVERFLOWS ",system_record.input_queue_overflow);
+            number(s,8,"STORAGE QUEUE OVERFLOWS ",system_record.storage_queue_overflow);
+            number(s,9,"STACK OVERFLOWS ",system_record.stack_overflows);
+            line(s,10,"LEFT: TASKS / STACKS");
+        }
+        break;
+    }
     default: break;
     }
 }
 
 static void draw(void)
 {
-    if (!dirty || console_display_busy() || console_render_busy() || console_sd_job()==CONSOLE_SD_COMBINED) return;
+    if (!dirty || console_display_busy() || console_render_busy() || storage_view.job==CONSOLE_SD_COMBINED) return;
     GfxFrame *frame=console_begin_frame();
     if (!frame) return;
     GfxSurface *s=&frame->surface;
@@ -171,8 +203,8 @@ static void draw(void)
 
 static void to_menu(void)
 {
-    if (page==BROWSER) console_browser_close();
-    if (page==RGB) console_led(RGB_B);
+    if (page==BROWSER) system_storage_command(SYS_DIRECTORY_CLOSE);
+    if (page==RGB) system_led(RGB_B);
     page=PAGE_COUNT;
 }
 
@@ -181,15 +213,15 @@ static void handle(InputEvent event)
     if (event.type!=BUTTON_PRESS && event.type!=BUTTON_REPEAT) return;
     unsigned key=event.button;
     if (event.type==BUTTON_REPEAT && key!=BUTTON_DOWN && key!=BUTTON_UP) return;
-    ConsoleSdJob job=console_sd_job();
+    ConsoleSdJob job=storage_view.job;
     if (job!=CONSOLE_SD_IDLE) {
-        if (key==BUTTON_B) console_sd_stop();
+        if (key==BUTTON_B) system_storage_command(SYS_STOP);
         dirty=true;
         return;
     }
     if (consent.presses) {
         if (key==BUTTON_A && console_write_confirm(&consent,event.type==BUTTON_PRESS))
-            (void)console_sd_begin_write();
+            (void)system_storage_command(SYS_WRITE_TEST);
         if (key==BUTTON_B) consent.presses=0;
     } else if (page==INPUT) {
         const uint32_t exit=(1U<<BUTTON_START)|(1U<<BUTTON_SELECT);
@@ -199,55 +231,73 @@ static void handle(InputEvent event)
         if (key==BUTTON_DOWN) menu=(menu+1U)%PAGE_COUNT;
         if (key==BUTTON_A) {
             page=menu;
-            if (page==BROWSER) (void)console_browser_open();
-            if (page==RGB) console_led(colors[color]);
+            if (page==BROWSER) (void)system_storage_command(SYS_DIRECTORY_OPEN);
+            if (page==RGB) system_led(colors[color]);
         }
     } else if (key==BUTTON_B) to_menu();
+    else if (page==RTOS && (key==BUTTON_LEFT || key==BUTTON_RIGHT)) rtos_page=key==BUTTON_RIGHT;
     else if (page==DISPLAY && (key==BUTTON_LEFT || key==BUTTON_RIGHT)) {
         unsigned n=sizeof patterns/sizeof *patterns;
         pattern=(pattern+(key==BUTTON_LEFT?n-1U:1U))%n;
     } else if (page==RGB && (key==BUTTON_LEFT || key==BUTTON_RIGHT)) {
         color=(color+(key==BUTTON_LEFT?7U:1U))%8U;
-        console_led(colors[color]);
+        system_led(colors[color]);
     } else if (page==CARD) {
-        if (key==BUTTON_A) { volume=(StorageVolume){0}; (void)console_sd_mount(); }
-        if (key==BUTTON_RIGHT) (void)console_sd_scan(&volume);
+        if (key==BUTTON_A) (void)system_storage_command(SYS_MOUNT);
+        if (key==BUTTON_RIGHT) (void)system_storage_command(SYS_SCAN);
     } else if (page==BROWSER) {
-        if (key==BUTTON_DOWN) (void)console_browser_next();
-        if (key==BUTTON_UP) (void)console_browser_open();
-        if (key==BUTTON_LEFT) (void)console_browser_parent();
-        if (key==BUTTON_A) (void)console_browser_select();
+        if (key==BUTTON_DOWN) (void)system_storage_command(SYS_DIRECTORY_NEXT);
+        if (key==BUTTON_UP) (void)system_storage_command(SYS_DIRECTORY_OPEN);
+        if (key==BUTTON_LEFT) (void)system_storage_command(SYS_DIRECTORY_PARENT);
+        if (key==BUTTON_A) (void)system_storage_command(SYS_DIRECTORY_SELECT);
     } else if (page==BENCH) {
-        if (key==BUTTON_A) (void)console_sd_begin_read(false);
+        if (key==BUTTON_A) (void)system_storage_command(SYS_READ_TEST);
         if (key==BUTTON_RIGHT) consent.presses=1;
-    } else if (page==COMBINED && key==BUTTON_A) (void)console_sd_begin_read(true);
+    } else if (page==COMBINED && key==BUTTON_A) (void)system_storage_command(SYS_COMBINED);
     diag->stage=page==PAGE_COUNT?0:page+1U;
     dirty=true;
 }
 
-void bringup_main(void)
+void system_graphics_task(void *unused)
 {
-    console_platform_start();
-    console_sd_init();
-    uint32_t published=0;
+    (void)unused;
+    uint32_t published=0, wake=0;
     for (;;) {
+        system_task_count(SYS_GRAPHICS);
+        console_spi_service((wake&SYS_WAKE_SPI)!=0);
         console_display_poll();
+        if (system_storage_view(&storage_view)) {
+            bool enable=storage_view.job==CONSOLE_SD_COMBINED;
+            if (enable && !combined) console_combined_begin();
+            else if (!enable && combined) console_combined_end();
+            combined=enable;
+            dirty=true;
+        }
         InputEvent event;
-        if (console_event(&event)) handle(event);
+        while (system_input_receive(&event)) handle(event);
         if (page==INPUT) {
             const uint32_t mask=console_input().stable;
             if (mask!=last_input_mask) { last_input_mask=mask; dirty=true; }
         }
-        if (console_sd_step()) dirty=true;
         if (console_ms()-published>=75U) {
             console_platform_publish();
             published=console_ms();
+            if (page==RTOS) dirty=true;
         }
-        draw();
+        if (combined) console_combined_render();
+        else draw();
         if (mount_pending && !console_display_busy()) {
             mount_pending=false;
-            (void)console_sd_mount();
-            dirty=true;
+            (void)system_storage_command(SYS_MOUNT);
         }
+        console_spi_service(false);
+        wake=system_graphics_wait(console_display_busy()||console_render_busy()?1:10);
     }
+}
+
+void bringup_main(void)
+{
+    system_early_init();
+    console_platform_start();
+    system_start();
 }

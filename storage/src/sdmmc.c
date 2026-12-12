@@ -1,3 +1,6 @@
+#ifdef CONSOLE_RTOS
+#include "system_core.h"
+#endif
 #include "internal.h"
 #include "sdmmc.h"
 #include "transfer.h"
@@ -32,6 +35,9 @@ uint32_t SystemCoreClock = CPU_HZ;
    capture through wrap even while SysTick is sampling the buttons. */
 uint32_t HAL_GetTick(void)
 {
+#ifdef CONSOLE_RTOS
+    if (system_is_running()) return system_ms();
+#endif
     uint32_t now = DWT->CYCCNT;
     uint32_t span = now - time_mark;
     time_mark = now;
@@ -43,6 +49,9 @@ uint32_t HAL_GetTick(void)
 
 void HAL_Delay(uint32_t delay)
 {
+#ifdef CONSOLE_RTOS
+    if (system_is_running()) { system_delay_ms(delay); return; }
+#endif
     uint32_t begin = HAL_GetTick();
     while (HAL_GetTick() - begin <= delay) storage_idle();
 }
@@ -141,6 +150,9 @@ void storage_sd_irq(void)
         SDMMC1->MASK = 0;
         irq_status = event;
         __DSB();
+#ifdef CONSOLE_RTOS
+    system_sd_irq();
+#endif
     }
 }
 
@@ -220,6 +232,9 @@ static bool wait_card(bool write)
         if (card.ErrorCode) break;
         if (!write) break;
         storage_idle();
+#ifdef CONSOLE_RTOS
+        if (system_is_running()) system_delay_ms(0);
+#endif
     } while (HAL_GetTick() - start < TRANSFER_MS);
     return false;
 }
@@ -256,7 +271,12 @@ static bool transfer(void *buffer, DWORD sector, UINT count, bool write)
     NVIC_EnableIRQ(SDMMC1_IRQn);
     uint32_t waiting = DWT->CYCCNT;
     storage_sd.cpu_cycles += waiting - entry;
-    while (!irq_status && !storage_elapsed(DWT->CYCCNT, waiting, CPU_HZ / 1000U * TRANSFER_MS)) storage_idle();
+    while (!irq_status && !storage_elapsed(DWT->CYCCNT, waiting, CPU_HZ / 1000U * TRANSFER_MS)) {
+        storage_idle();
+#ifdef CONSOLE_RTOS
+        system_storage_wait();
+#endif
+    }
     start = DWT->CYCCNT;
     storage_sd.wait_cycles += start - waiting;
     uint32_t flags = SDMMC1->STA | irq_status;

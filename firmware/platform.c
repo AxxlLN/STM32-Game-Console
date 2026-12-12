@@ -7,6 +7,7 @@
 #include "../storage/src/sdmmc.h"
 #include "graphics_dma2d.h"
 #include "storage.h"
+#include "system_core.h"
 #include <string.h>
 
 __attribute__((section(".storage_diag"))) volatile ConsoleDiagnostics console_diagnostics;
@@ -26,9 +27,10 @@ static GfxFrame *pending, *verified;
 static bool combined, combined_tx;
 static uint32_t previous_frame, expected_hash, animation;
 static uint64_t frame_cycles;
-static volatile uint32_t ticks, polls, missed, poll_max;
-static uint32_t last_tick, tick_fraction;
+static volatile uint32_t polls, missed, poll_max;
+static uint32_t last_tick;
 void storage_sd_irq(void);
+bool dma_hw_prefilling(void);
 
 void highspeed_trace_setup(uint32_t a,uint32_t b) { (void)a; (void)b; }
 void highspeed_trace_complete(uint32_t a) { (void)a; }
@@ -38,9 +40,10 @@ void highspeed_record_stop(unsigned error,unsigned exception)
 {
     diag->fault=error;
     diag->exception=exception;
+    system_fault_capture(error);
 }
 
-uint32_t console_ms(void) { return ticks; }
+uint32_t console_ms(void) { return system_ms(); }
 uint32_t console_cycles(void) { return DWT->CYCCNT; }
 void console_fault(unsigned code) { performance_stop(code); }
 
@@ -79,28 +82,28 @@ void console_led(unsigned color)
 {
     uint32_t mask=lock();
     rgb_set_color(&rgb,color&RGB_R,color&RGB_G,color&RGB_B);
+    rgb_update(&rgb,system_ms());
     __set_PRIMASK(mask);
 }
 
-static void tick_irq(void)
+void console_input_sample(uint32_t now_ms, uint32_t missed_periods)
 {
     const uint32_t now=DWT->CYCCNT, delta=now-last_tick;
     last_tick=now;
     if (polls && delta>poll_max) poll_max=delta;
-    const uint32_t period=CONSOLE_CPU_HZ/1000U;
-    const uint32_t fraction=tick_fraction+delta%period;
-    const uint32_t steps=delta/period+fraction/period;
-    tick_fraction=fraction%period;
-    ticks+=steps;
-    if (steps>1) missed+=steps-1;
-    if (input_update(&input,input_gpio_sample(),ticks)) {
+    missed+=missed_periods;
+    uint32_t mask=lock();
+    if (input_update(&input,input_gpio_sample(),now_ms)) {
         const InputSnapshot state=input_snapshot(&input);
         diag->buttons_seen|=state.pressed;
         diag->buttons_released|=state.released;
         ++polls;
     }
-    rgb_update(&rgb,ticks);
+    __set_PRIMASK(mask);
 }
+
+uint32_t console_poll_count(void) { return polls; }
+uint32_t console_poll_max(void) { return poll_max; }
 
 static void input_start(void)
 {
@@ -111,18 +114,11 @@ static void input_start(void)
     console_led(RGB_B);
 
     uint32_t *table=(uint32_t *)SCB->VTOR;
-    table[15]=(uintptr_t)tick_irq;
     table[16+SDMMC1_IRQn]=(uintptr_t)storage_sd_irq;
     SCB_CleanDCache_by_Addr(table,(16+SDMMC1_IRQn+1)*sizeof *table);
     __DSB();
     __ISB();
-    NVIC_SetPriority(SysTick_IRQn,6);
-    SCB->ICSR=SCB_ICSR_PENDSTCLR_Msk;
-    SysTick->LOAD=CONSOLE_CPU_HZ/1000U-1U;
-    SysTick->VAL=0;
-    last_tick=DWT->CYCCNT;
-    tick_fraction=CONSOLE_CPU_HZ/2000U;
-    SysTick->CTRL=SysTick_CTRL_CLKSOURCE_Msk|SysTick_CTRL_TICKINT_Msk|SysTick_CTRL_ENABLE_Msk;
+
 }
 
 void console_platform_start(void)
@@ -175,7 +171,7 @@ void console_platform_publish(void)
                 diag->guards=0;
                 performance_stop(0x2013);
             }
-    diag->uptime_ms=ticks;
+    diag->uptime_ms=system_ms();
     diag->polls=polls;
     diag->missed=missed;
     diag->max_poll_cycles=poll_max;
@@ -186,6 +182,10 @@ void console_platform_publish(void)
     diag->spi_errors=bringup_display_dma.faults;
     diag->dma2d_jobs=dma2d.completed;
     diag->dma2d_errors=dma2d.errors;
+}
+
+void console_storage_publish(void)
+{
     diag->sd_errors=storage_sd.failures;
     diag->idma_errors=storage_sd.idma_errors;
     diag->crc_errors=storage_sd.crc_errors;
@@ -293,4 +293,16 @@ void console_observe_overlap(bool *display,bool *render)
         *display|=(SPI1->CR1&SPI_CR1_CSTART)!=0;
         *render|=(DMA2D->CR&DMA2D_CR_START)!=0;
     }
+}
+
+void console_spi_service(bool dma_completed)
+{
+    /* Neither FIFO prefill phase generates a completion IRQ. Also keep the
+       finite tail between DMA TC and EOT/TXC below one tick. Once CSTART is
+       set for the next block, return to the task notification wait. */
+    uint32_t start=DWT->CYCCNT, blocks=bringup_display_dma.blocks;
+    while (console_display_busy() &&
+           (dma_hw_prefilling() || spi.job.state==JOB_GUARD ||
+            (dma_completed && bringup_display_dma.blocks==blocks)) &&
+           DWT->CYCCNT-start<CONSOLE_CPU_HZ/10000U) console_display_poll();
 }

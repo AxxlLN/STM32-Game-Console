@@ -4,20 +4,20 @@
     {
       "name": "Debug",
       "generator": "Unix Makefiles",
-      "binaryDir": "${sourceDir}/build/v0.2.0-hardware-bringup/debug",
+      "binaryDir": "${sourceDir}/build/v0.3.0-system-core/debug",
       "toolchainFile": "${sourceDir}/cubeide-gcc.cmake",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "GRAPHICS_SCK_HZ": "40000000" }
     },
     {
       "name": "Release",
       "inherits": "Debug",
-      "binaryDir": "${sourceDir}/build/v0.2.0-hardware-bringup/release",
+      "binaryDir": "${sourceDir}/build/v0.3.0-system-core/release",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "MinSizeRel" }
     },
     {
       "name": "Release-125mhz",
       "inherits": "Release",
-      "binaryDir": "${sourceDir}/build/v0.2.0-hardware-bringup/fallback",
+      "binaryDir": "${sourceDir}/build/v0.3.0-system-core/fallback",
       "cacheVariables": { "GRAPHICS_SCK_HZ": "12500000" }
     },
     {
