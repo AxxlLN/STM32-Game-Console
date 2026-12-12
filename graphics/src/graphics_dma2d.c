@@ -26,11 +26,20 @@ static unsigned format(GfxFormat f)
     }
 }
 
-static bool supported(const GfxSurface *s, GfxRect r)
+static bool supported(const GfxSurface *s, GfxRect r, bool copy_source)
 {
     unsigned bpp = gfx_pixel_bytes(s->format);
     uintptr_t addr = (uintptr_t)gfx_native_pixel(s, r.x, r.y);
-    return axi((uintptr_t)s->pixels, s->capacity) &&
+    const uintptr_t start=(uintptr_t)s->pixels;
+    bool reachable=axi(start,s->capacity);
+#ifdef CONSOLE_RTOS
+    /* Stage 20.2 confines D2 access to source reads by the M2M copy path. */
+    if (copy_source && start>=0x30000000U && start<0x30040000U)
+        reachable=s->capacity<=0x30040000U-start;
+#else
+    (void)copy_source;
+#endif
+    return reachable &&
            !(((uintptr_t)s->pixels | s->capacity) & (CACHE_LINE - 1U)) &&
            (bpp == 3U || addr % bpp == 0) && s->stride % bpp == 0 &&
            s->stride / bpp - r.w <= 0x3fffU && r.w <= 0x3fff && r.h <= 0xffff;
@@ -131,11 +140,11 @@ static GfxResult start(void *context, const GfxOp *o)
     const GfxRect r = o->target, fg = o->source, bg = o->background;
     const bool source = o->mode != GFX_FILL, blend = o->mode == GFX_BLEND;
     const bool wire = o->dst.format == GFX_RGB565_WIRE, swap = wire && o->mode != GFX_COPY;
-    if (!supported(&o->dst, r) || (swap && (!d->swap || (r.w & 1))) ||
-        (source && (o->dst.landscape != o->fg.landscape || !supported(&o->fg, fg) ||
+    if (!supported(&o->dst, r, false) || (swap && (!d->swap || (r.w & 1))) ||
+        (source && (o->dst.landscape != o->fg.landscape || !supported(&o->fg, fg, o->mode == GFX_COPY) ||
                     (o->fg.format == GFX_RGB565_WIRE && o->mode != GFX_COPY) ||
                     gfx_overlap(&o->dst, r, &o->fg, fg))) ||
-        (blend && (o->dst.landscape != o->bg.landscape || !supported(&o->bg, bg) ||
+        (blend && (o->dst.landscape != o->bg.landscape || !supported(&o->bg, bg, false) ||
                    o->bg.format == GFX_RGB565_WIRE || gfx_overlap(&o->dst, r, &o->bg, bg))))
         return GFX_UNSUPPORTED;
 

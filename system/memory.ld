@@ -3,6 +3,7 @@ ENTRY(Reset_Handler)
 MEMORY {
     FLASH (rx) : ORIGIN = 0x08000000, LENGTH = 128K
     DTCM (rwx) : ORIGIN = 0x20000000, LENGTH = 128K
+    D2 (rw)   : ORIGIN = 0x30000000, LENGTH = 256K
     AXI (rwx)  : ORIGIN = 0x24000000, LENGTH = 512K
 }
 
@@ -41,6 +42,12 @@ SECTIONS {
         KEEP(*(.storage_diag))
         . = ALIGN(32);
         KEEP(*(.rtos_diag))
+        . = ALIGN(32);
+        KEEP(*(.xmb_diag))
+        . = ALIGN(32);
+        KEEP(*(.battery_diag))
+        . = ALIGN(32);
+        KEEP(*(.game_diag))
         . = ABSOLUTE(0x2405b000);
         _ebss = .;
     } > AXI
@@ -50,13 +57,33 @@ SECTIONS {
         . += 8192;
         _performance_axi_end = .;
     } > AXI
+    .game_code 0x2405d000 (NOLOAD) : {
+        _game_code_start = .;
+        . += 64K;
+        _game_code_end = .;
+    } > AXI
+    .game_data 0x2406d000 (NOLOAD) : {
+        _game_data_start = .;
+        . += 64K;
+        _game_data_end = .;
+    } > AXI
+    ASSERT(_game_code_start >= _performance_axi_end && _game_code_end <= _game_data_start &&
+           _game_data_end <= _stack_bottom, "Game sections overlap system AXI memory")
     .rtos_ram (NOLOAD) : ALIGN(8) {
         _rtos_ram_start = .;
         *(.rtos_ram .rtos_ram.*)
         . = ALIGN(8);
         _rtos_ram_end = .;
     } > DTCM
-    ASSERT(SIZEOF(.rtos_ram) <= 32K, "Stage 19 DTCM allocation budget")
+    .wallpaper_cache (NOLOAD) : ALIGN(32) {
+        _wallpaper_cache = .;
+        . += 153600;
+        _wallpaper_end = .;
+        . += 43168;
+        _wallpaper_workspace_end = .;
+    } > D2
+    ASSERT((_wallpaper_cache & 31) == 0 && _wallpaper_end - _wallpaper_cache == 153600, "Wallpaper D2 cache layout")
+    ASSERT(SIZEOF(.rtos_ram) <= 80K, "System and XMB DTCM allocation budget")
     ASSERT(bringup_display_highspeed == 0x24058000 && bringup_performance_clock == 0x24059000 && bringup_display_dma == 0x24059800,
            "Stage 19 SWD addresses")
     ASSERT(_ebss == _performance_axi && _performance_axi_end <= _stack_bottom,

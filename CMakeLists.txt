@@ -84,8 +84,9 @@ if(HOST_TESTS)
     set(storage_fat "${storage_sdk}/Middlewares/Third_Party/FatFs/src")
     if(EXISTS "${storage_fat}/ff.c")
         add_executable(storage_test tests/storage_test.c storage/src/storage.c storage/src/path.c
+                       ui/xmb_storage.c ui/preferences.c ui/media.c ui/manifest.c ui/xmb.c
                        "${storage_fat}/ff.c" "${storage_fat}/option/unicode.c")
-        target_include_directories(storage_test PRIVATE storage/include storage/src storage/fatfs "${storage_fat}")
+        target_include_directories(storage_test PRIVATE storage/include storage/src storage/fatfs ui input/include "${storage_fat}")
         target_compile_features(storage_test PRIVATE c_std_11)
         add_test(NAME storage_fat_images COMMAND storage_test)
     else()
@@ -102,8 +103,39 @@ if(HOST_TESTS)
     target_compile_features(system_read_policy_test PRIVATE c_std_11)
     target_compile_options(system_read_policy_test PRIVATE -Wall -Wextra -Werror)
     add_test(NAME system_read_policy COMMAND system_read_policy_test)
+    add_executable(xmb_test tests/xmb_test.c ui/xmb.c ui/manifest.c ui/xmb_storage.c ui/xmb_render.c
+        ui/preferences.c ui/media.c ui/locale.c ui/chord.c battery/battery.c storage/src/path.c
+        graphics/src/graphics_surface.c graphics/src/graphics_cpu.c graphics/src/graphics_primitives.c)
+    target_include_directories(xmb_test PRIVATE ui battery storage/include input/include graphics/include rgb/include)
+    target_compile_features(xmb_test PRIVATE c_std_11)
+    target_compile_options(xmb_test PRIVATE -Wall -Wextra -Werror)
+    add_test(NAME xmb_shell COMMAND xmb_test)
+    add_executable(battery_test tests/battery_test.c battery/battery.c battery/adc.c)
+    target_include_directories(battery_test PRIVATE battery rgb/include)
+    target_compile_features(battery_test PRIVATE c_std_11)
+    target_compile_options(battery_test PRIVATE -Wall -Wextra -Werror)
+    add_test(NAME battery_monitor COMMAND battery_test)
+    add_executable(game_elf_test tests/game_elf_test.c game/elf.c)
+    target_include_directories(game_elf_test PRIVATE game)
+    target_compile_features(game_elf_test PRIVATE c_std_11)
+    target_compile_options(game_elf_test PRIVATE -Wall -Wextra -Werror)
+    add_test(NAME game_elf_loader COMMAND game_elf_test)
+    add_executable(game_storage_test tests/game_storage_test.c game/elf.c game/storage.c game/path.c ui/manifest.c)
+    target_include_directories(game_storage_test PRIVATE tests/game_fakes game game/sdk ui storage/include input/include)
+    target_compile_features(game_storage_test PRIVATE c_std_11)
+    target_compile_options(game_storage_test PRIVATE -Wall -Wextra -Werror)
+    add_test(NAME game_storage_cleanup COMMAND game_storage_test)
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
+        add_test(NAME game_dump_decoder
+            COMMAND "${CMAKE_COMMAND}" -E env "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+                "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/game_dump_test.py")
+        add_test(NAME battery_dump_decoder
+            COMMAND "${CMAKE_COMMAND}" -E env "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+                "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/battery_dump_test.py")
+        add_test(NAME xmb_dump_decoder
+            COMMAND "${CMAKE_COMMAND}" -E env "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+                "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/xmb_dump_test.py")
         add_test(NAME rtos_dump_decoder
             COMMAND "${CMAKE_COMMAND}" -E env "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
                 "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/rtos_dump_test.py")
@@ -120,8 +152,8 @@ if(HOST_TESTS)
     return()
 endif()
 
-project(portableconsole VERSION 0.3.0 LANGUAGES C ASM)
-set(FIRMWARE_VERSION "v${PROJECT_VERSION}-system-core")
+project(portableconsole VERSION 0.5.0 LANGUAGES C ASM)
+set(FIRMWARE_VERSION "v${PROJECT_VERSION}-game-runtime")
 set(CONSOLE_INTEGRATED TRUE)
 set(GRAPHICS_SCK_HZ "40000000" CACHE STRING "LCD SPI clock in Hz")
 add_subdirectory(bringup)

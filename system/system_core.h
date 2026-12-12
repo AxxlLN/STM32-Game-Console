@@ -19,7 +19,7 @@ typedef struct {
     StorageVolume volume;
     StorageEntry entry;
     char directory[STORAGE_PATH], selected[STORAGE_PATH];
-    unsigned job;
+    unsigned job, completed_command;
     bool entry_valid;
 } SystemStorageView;
 
@@ -33,6 +33,7 @@ _Noreturn void system_start(void);
 bool system_is_running(void);
 uint32_t system_ms(void);
 void system_led(unsigned color);
+void system_led_restore(void);
 bool system_input_receive(InputEvent *event);
 bool system_storage_command(SystemStorageCommand command);
 bool system_storage_view(SystemStorageView *view);

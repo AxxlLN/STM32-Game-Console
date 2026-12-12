@@ -3,14 +3,17 @@
 #include "storage_diagnostics.h"
 #include "system_core.h"
 #include "record.h"
+#include "battery.h"
+#include "xmb_app.h"
+#include "../game/runtime.h"
 #include "FreeRTOS.h"
 #include "task.h"
 #include "../bringup/display_highspeed/highspeed.h"
 #include <string.h>
 
-enum { SYSTEM, DISPLAY, GRAPHICS, INPUT, RGB, CARD, BROWSER, BENCH, COMBINED, RTOS, PAGE_COUNT };
+enum { SYSTEM, DISPLAY, GRAPHICS, INPUT, RGB, CARD, BROWSER, BENCH, COMBINED, RTOS, BATTERY, PAGE_COUNT };
 static const char *const labels[]={"SYSTEM INFORMATION","DISPLAY TEST","GRAPHICS TEST","INPUT TEST","RGB TEST",
-    "SD CARD INFORMATION","FILE BROWSER","STORAGE BENCHMARK","COMBINED RTOS LOAD","RTOS INFORMATION"};
+    "SD CARD INFORMATION","FILE BROWSER","STORAGE BENCHMARK","COMBINED RTOS LOAD","RTOS INFORMATION","BATTERY TEST"};
 static const char *const names[]={"UP","DOWN","LEFT","RIGHT","A","B","START","SELECT","L","R"};
 static const uint8_t colors[]={0,RGB_R,RGB_G,RGB_B,RGB_R|RGB_G,RGB_R|RGB_B,RGB_G|RGB_B,RGB_ALL};
 static const char *const color_names[]={"OFF","RED","GREEN","BLUE","YELLOW","MAGENTA","CYAN","WHITE"};
@@ -18,7 +21,7 @@ static const enum HighPattern patterns[]={HIGH_RED,HIGH_GREEN,HIGH_BLUE,HIGH_WHI
 static volatile ConsoleDiagnostics *const diag=&console_diagnostics;
 static unsigned page=PAGE_COUNT, menu, pattern, color, rtos_page;
 static WriteConsent consent;
-static bool dirty=true, mount_pending=true;
+static bool dirty=true;
 static uint32_t last_input_mask;
 static SystemStorageView storage_view;
 static bool combined;
@@ -46,7 +49,7 @@ static void draw_menu(GfxSurface *s)
         if (i==menu) gfx_rect(s,(GfxRect){4,39+(int)i*15,312,14},0xff17585aU,true);
         line(s,i,labels[i]);
     }
-    line(s,11,diag->mounted?"SD READY   A: OPEN":"SD NOT MOUNTED   A: OPEN");
+    line(s,11,diag->mounted?"SD READY   A: OPEN   B: XMB":"NO SD   A: OPEN   B: XMB");
 }
 
 static void draw_card(GfxSurface *s)
@@ -81,17 +84,37 @@ static void draw_page(GfxSurface *s)
 {
     const StorageEntry *entry=storage_view.entry_valid?&storage_view.entry:NULL;
     switch (page) {
-    case SYSTEM:
+    case SYSTEM: {
+        BatteryReading battery=battery_snapshot();
         line(s,0,FW_VERSION);
         number(s,1,"CPU Hz ",diag->cpu_hz);
         number(s,2,"LCD SPI Hz ",diag->lcd_hz);
         line(s,3,"I-CACHE AND D-CACHE ON");
         line(s,5,"AUDIO HAL: NOT IMPLEMENTED");
-        line(s,6,"BATTERY ADC: NOT IMPLEMENTED");
-        line(s,7,"POWER MANAGEMENT: NOT IMPLEMENTED");
-        number(s,8,"SPI DMA ERRORS ",diag->spi_errors);
-        number(s,9,"DMA2D ERRORS ",diag->dma2d_errors);
+        line(s,6,battery_adc_label(battery.adc_status));
+        if (battery.status==BATTERY_ESTIMATE) {
+            number(s,7,"BATTERY mV ",battery.filtered_mv);
+            number(s,8,"ESTIMATED CHARGE % ",battery.percent);
+            number(s,9,"PA0 mV ",battery.input_mv);
+            number(s,10,"VDDA mV ",battery.vdda_mv);
+        } else line(s,7,"BATTERY UNKNOWN");
         break;
+    }
+    case BATTERY: {
+        BatteryTest t=battery_diagnostic();
+        line(s,0,battery_adc_label(t.adc_status));
+        line(s,1,battery_reason_label(t.invalid_reason));
+        number(s,2,"PA0 RAW MEAN ",t.pa0_mean);
+        number(s,3,"PA0 RAW MIN ",t.pa0_min);
+        number(s,4,"PA0 RAW MAX ",t.pa0_max);
+        number(s,5,"VREFINT RAW MEAN ",t.ref_mean);
+        number(s,6,"VREFINT RAW MIN ",t.ref_min);
+        number(s,7,"VREFINT RAW MAX ",t.ref_max);
+        number(s,8,"PA0 mV ",t.input_mv);
+        number(s,9,"VDDA mV ",t.vdda_mv);
+        number(s,10,"BATTERY RAW mV ",t.raw_mv);
+        break;
+    }
     case GRAPHICS:
         gfx_circle(s,181,118,27,0xff33dca2U,true);
         gfx_line(s,76,190,268,72,0xffebad30U);
@@ -188,7 +211,7 @@ static void draw(void)
         gfx_text(s,8,224,"LEFT / RIGHT: PATTERN   B: BACK",1,ink);
     } else {
         gfx_clear(s,background);
-        gfx_text(s,8,9,page==PAGE_COUNT?"PORTABLE CONSOLE":labels[page],2,accent);
+        gfx_text(s,8,9,page==PAGE_COUNT?"HARDWARE DIAGNOSTICS":labels[page],2,accent);
         if (page==PAGE_COUNT) draw_menu(s);
         else draw_page(s);
         if (page!=PAGE_COUNT && page!=INPUT && !consent.presses) {
@@ -196,6 +219,7 @@ static void draw(void)
             gfx_text(s,236,224,"B: BACK",1,ink);
         }
     }
+    xmb_app_overlay(s);
     if (page==GRAPHICS) console_dma_banner(frame,(GfxRect){16,81,45,67},0xf800);
     else console_present(frame);
     dirty=false;
@@ -204,8 +228,9 @@ static void draw(void)
 static void to_menu(void)
 {
     if (page==BROWSER) system_storage_command(SYS_DIRECTORY_CLOSE);
-    if (page==RGB) system_led(RGB_B);
+    if (page==RGB) system_led_restore();
     page=PAGE_COUNT;
+    diag->stage=0;
 }
 
 static void handle(InputEvent event)
@@ -227,6 +252,7 @@ static void handle(InputEvent event)
         const uint32_t exit=(1U<<BUTTON_START)|(1U<<BUTTON_SELECT);
         if ((console_input().stable&exit)==exit) to_menu();
     } else if (page==PAGE_COUNT) {
+        if (key==BUTTON_B) xmb_app_return();
         if (key==BUTTON_UP) menu=(menu+PAGE_COUNT-1U)%PAGE_COUNT;
         if (key==BUTTON_DOWN) menu=(menu+1U)%PAGE_COUNT;
         if (key==BUTTON_A) {
@@ -261,12 +287,14 @@ static void handle(InputEvent event)
 void system_graphics_task(void *unused)
 {
     (void)unused;
+    game_init();
     uint32_t published=0, wake=0;
     for (;;) {
         system_task_count(SYS_GRAPHICS);
         console_spi_service((wake&SYS_WAKE_SPI)!=0);
         console_display_poll();
         if (system_storage_view(&storage_view)) {
+            xmb_app_storage(&storage_view);
             bool enable=storage_view.job==CONSOLE_SD_COMBINED;
             if (enable && !combined) console_combined_begin();
             else if (!enable && combined) console_combined_end();
@@ -274,22 +302,29 @@ void system_graphics_task(void *unused)
             dirty=true;
         }
         InputEvent event;
-        while (system_input_receive(&event)) handle(event);
-        if (page==INPUT) {
+        while (system_input_receive(&event)) {
+            if (game_active()) { game_input(event); continue; }
+            if (!xmb_app_filter_event(&event)) continue;
+            if (xmb_app_active()) xmb_app_event(event);
+            else handle(event);
+        }
+        if (!game_active()) xmb_app_step();
+        if (xmb_app_overlay_dirty()) dirty=true;
+        if (!xmb_app_active() && page==INPUT) {
             const uint32_t mask=console_input().stable;
+            const uint32_t exit=(1U<<BUTTON_START)|(1U<<BUTTON_SELECT);
+            if ((mask&exit)==exit) { to_menu(); dirty=true; }
             if (mask!=last_input_mask) { last_input_mask=mask; dirty=true; }
         }
         if (console_ms()-published>=75U) {
             console_platform_publish();
             published=console_ms();
-            if (page==RTOS) dirty=true;
+            if (page==RTOS || page==SYSTEM || page==BATTERY) dirty=true;
         }
-        if (combined) console_combined_render();
+        if (game_active()) game_step();
+        else if (combined) console_combined_render();
+        else if (xmb_app_active()) xmb_app_draw();
         else draw();
-        if (mount_pending && !console_display_busy()) {
-            mount_pending=false;
-            (void)system_storage_command(SYS_MOUNT);
-        }
         console_spi_service(false);
         wake=system_graphics_wait(console_display_busy()||console_render_busy()?1:10);
     }
