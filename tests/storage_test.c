@@ -1,4 +1,5 @@
 #include "storage.h"
+#include "xmb_storage.h"
 #include "transfer.h"
 #include "../bringup/storage/benchmark.h"
 #include "diskio.h"
@@ -12,7 +13,7 @@ static uint32_t sectors;
 static bool online;
 static StorageResult medium_error;
 static uint32_t fail_after;
-static bool scan_active;
+static bool scan_active, corrupt_settings_write;
 StorageCard storage_card;
 bool storage_media_ready(void) { return online; }
 StorageResult storage_media_error(void) { return medium_error; }
@@ -38,7 +39,12 @@ DRESULT disk_read(BYTE drive, BYTE *data, DWORD sector, UINT count)
 DRESULT disk_write(BYTE drive, const BYTE *data, DWORD sector, UINT count)
 {
     if (disk_status(drive) || !storage_sector_span(sector,count,sectors)) return RES_PARERR;
-    memcpy(disk+(size_t)sector*512,data,(size_t)count*512);
+    uint8_t *target=disk+(size_t)sector*512;
+    memcpy(target,data,(size_t)count*512);
+    if (corrupt_settings_write && !memcmp(data,"XMB\2",4)) {
+        target[4]^=1;
+        corrupt_settings_write=false;
+    }
     return RES_OK;
 }
 
@@ -222,6 +228,55 @@ static void free_space(void)
     free(disk);
 }
 
+static void preferences_remount(unsigned fat)
+{
+    static XmbStorageReply reply;
+    XmbStorageRequest request={.operation=XMB_STORAGE_PREF_LOAD};
+    make_fat(fat);
+    storage_init();
+    assert(storage_mount()==ST_OK);
+    xmb_storage_execute(&request,&reply,NULL);
+    assert(reply.status.result==ST_OK && !reply.status.persisted && !reply.prefs.theme);
+    XmbPreferences first={.theme=2,.language=1,.overlay=2,.clock_left=1,.wallpaper_system=3};
+    assert(xmb_wallpaper_select(&first,"/pictures/family/Пляж.bmp"));
+    request.operation=XMB_STORAGE_PREF_SAVE;
+    memcpy(request.prefs,&first,sizeof request.prefs);
+    strcpy(request.path,first.wallpaper_path);
+    xmb_storage_execute(&request,&reply,NULL);
+    assert(reply.status.result==ST_OK);
+    assert(storage_unmount()==ST_OK);
+    storage_init();
+    assert(storage_mount()==ST_OK);
+    request.operation=XMB_STORAGE_PREF_LOAD;
+    xmb_storage_execute(&request,&reply,NULL);
+    assert(reply.status.result==ST_OK && reply.status.persisted && !memcmp(&reply.prefs,&first,sizeof first));
+
+    request.operation=XMB_STORAGE_PREF_SAVE;
+    request.prefs[0]=1;
+    xmb_storage_execute(&request,&reply,NULL);
+    assert(reply.status.result==ST_OK);
+    request.prefs[0]=3;
+    xmb_storage_execute(&request,&reply,NULL);
+    assert(reply.status.result==ST_OK);
+    assert(storage_unmount()==ST_OK && storage_mount()==ST_OK);
+    request.operation=XMB_STORAGE_PREF_LOAD;
+    xmb_storage_execute(&request,&reply,NULL);
+    assert(reply.status.result==ST_OK && reply.prefs.theme==3 && reply.prefs.clock_left==1 &&
+           !strcmp(reply.prefs.wallpaper_path,first.wallpaper_path));
+
+    request.operation=XMB_STORAGE_PREF_SAVE;
+    request.prefs[0]=0;
+    corrupt_settings_write=true;
+    xmb_storage_execute(&request,&reply,NULL);
+    assert(reply.status.result==ST_INTEGRITY && !corrupt_settings_write);
+    assert(storage_unmount()==ST_OK && storage_mount()==ST_OK);
+    request.operation=XMB_STORAGE_PREF_LOAD;
+    xmb_storage_execute(&request,&reply,NULL);
+    assert(reply.status.result==ST_OK && reply.status.persisted && reply.prefs.theme==3);
+    assert(storage_unmount()==ST_OK);
+    free(disk);
+}
+
 static void benchmark_offsets(void)
 {
     const uint32_t lengths[]={512,513,65536,4U<<20,UINT32_MAX};
@@ -247,5 +302,7 @@ int main(void)
     disk_ops(16);
     disk_ops(32);
     free_space();
+    preferences_remount(16);
+    preferences_remount(32);
     benchmark_offsets();
 }

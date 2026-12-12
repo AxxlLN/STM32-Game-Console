@@ -1,5 +1,6 @@
 #include "system_core.h"
 #include "record.h"
+#include "battery.h"
 #include "../firmware/platform.h"
 #include "../bringup/platform.h"
 #include "FreeRTOS.h"
@@ -9,7 +10,7 @@
 #include <string.h>
 
 #define SYS_RAM __attribute__((section(".rtos_ram"))) _Alignas(8)
-enum { INPUT_WORDS=384, GRAPHICS_WORDS=1024, STORAGE_WORDS=1536, SYSTEM_WORDS=512, IDLE_WORDS=configMINIMAL_STACK_SIZE };
+enum { INPUT_WORDS=384, GRAPHICS_WORDS=2048, STORAGE_WORDS=1536, SYSTEM_WORDS=512, IDLE_WORDS=configMINIMAL_STACK_SIZE };
 enum { INPUT_EVENTS=64 };
 __attribute__((section(".rtos_diag"))) volatile SystemRecord system_record;
 
@@ -21,7 +22,7 @@ static SYS_RAM uint8_t input_events[INPUT_EVENTS*sizeof(InputEvent)];
 static TaskHandle_t tasks[SYS_TASK_COUNT];
 static QueueHandle_t input_queue;
 static volatile bool running;
-static volatile uint32_t led_color=RGB_B;
+static volatile uint32_t led_color=BATTERY_RGB_AUTO;
 extern uint32_t _rtos_ram_start, _rtos_ram_end;
 extern volatile uint32_t _stack_bottom[];
 #define MSP_GUARD UINT32_C(0x4d535019)
@@ -30,7 +31,8 @@ extern void vPortSVCHandler(void), xPortPendSVHandler(void), xPortSysTickHandler
 void system_task_count(unsigned task) { ++system_record.executions[task]; }
 bool system_is_running(void) { return running; }
 uint32_t system_ms(void) { return running?(uint32_t)xTaskGetTickCount():0U; }
-void system_led(unsigned color) { led_color=color; }
+void system_led(unsigned color) { led_color=color&RGB_ALL; }
+void system_led_restore(void) { led_color=BATTERY_RGB_AUTO; }
 
 void system_early_init(void)
 {
@@ -181,7 +183,17 @@ static void status_task(void *unused)
 {
     (void)unused;
     system_fpu_probe(SYS_SYSTEM,0x40490fdbU);
+    uint32_t last_status=system_ms()-100U;
     for (;;) {
+        uint32_t now=system_ms();
+        unsigned color=battery_service_step(now,led_color);
+        static unsigned applied=UINT32_MAX;
+        if (color!=applied) { console_led(color); applied=color; }
+        if (now-last_status<100U) {
+            vTaskDelay(pdMS_TO_TICKS(10));
+            continue;
+        }
+        last_status=now;
         system_task_count(SYS_SYSTEM);
         system_record.scheduler=(uint32_t)xTaskGetSchedulerState();
         system_record.uptime=system_ms();
@@ -216,8 +228,7 @@ static void status_task(void *unused)
         for (unsigned i=0;i<SYS_TASK_COUNT;++i)
             if (tasks[i]) system_record.high_water[i]=uxTaskGetStackHighWaterMark(tasks[i]);
         system_record.executions[SYS_IDLE]=system_record.idle_entries;
-        console_led(led_color);
-        vTaskDelay(pdMS_TO_TICKS(100));
+        vTaskDelay(pdMS_TO_TICKS(10));
     }
 }
 

@@ -26,10 +26,20 @@ if(CONSOLE_INTEGRATED)
     add_executable(${image} startup.S platform.c
         ../firmware/platform.c ../firmware/application.c ../firmware/storage_diagnostics.c
         ../system/system_core.c ../system/storage_task.c
+        ../game/runtime.c ../game/storage.c ../game/elf.c ../game/path.c
+        ../battery/battery.c ../battery/adc.c ../battery/stm32_adc.c ../battery/service.c
+        ../ui/xmb.c ../ui/manifest.c ../ui/xmb_storage.c ../ui/xmb_render.c ../ui/xmb_app.c
+        ../ui/preferences.c ../ui/media.c ../ui/locale.c ../ui/rtc.c ../ui/overlay.c ../ui/chord.c
         "${kernel}/tasks.c" "${kernel}/queue.c" "${kernel}/list.c" "${port}/port.c")
-    target_include_directories(${image} PRIVATE "${PROJECT_SOURCE_DIR}/system")
+    target_include_directories(${image} PRIVATE "${PROJECT_SOURCE_DIR}/system" "${PROJECT_SOURCE_DIR}/ui")
     target_include_directories(${image} SYSTEM PRIVATE "${kernel}/include" "${port}")
-    target_compile_definitions(${image} PRIVATE CONSOLE_RTOS=1)
+    set(BATTERY_DIVIDER_PPM 2000000 CACHE STRING "Battery divider multiplier in parts per million")
+    if(NOT BATTERY_DIVIDER_PPM MATCHES "^[1-4][0-9][0-9][0-9][0-9][0-9][0-9]$" OR
+       BATTERY_DIVIDER_PPM GREATER 4000000)
+        message(FATAL_ERROR "BATTERY_DIVIDER_PPM must be an integer from 1000000 to 4000000")
+    endif()
+    target_include_directories(${image} PRIVATE "${PROJECT_SOURCE_DIR}/battery" "${PROJECT_SOURCE_DIR}/game/sdk")
+    target_compile_definitions(${image} PRIVATE CONSOLE_RTOS=1 BATTERY_DIVIDER_PPM=${BATTERY_DIVIDER_PPM})
     target_compile_definitions(${image} PRIVATE FW_VERSION="${FIRMWARE_VERSION}")
     file(REAL_PATH "${CMAKE_SOURCE_DIR}" real_source)
     file(REAL_PATH "${CMAKE_BINARY_DIR}" real_binary)
