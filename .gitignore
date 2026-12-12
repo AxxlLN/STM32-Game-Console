@@ -86,3 +86,13 @@ __pycache__/
 # ==============================
 .env
 .env.local
+
+# Internal Markdown documentation
+*.md
+!/README.md
+
+# Third-party license and attribution documents
+!**/[Ll][Ii][Cc][Ee][Nn][Ss][Ee]*.md
+!**/[Nn][Oo][Tt][Ii][Cc][Ee]*.md
+!**/[Cc][Oo][Pp][Yy][Rr][Ii][Gg][Hh][Tt]*.md
+!**/[Cc][Oo][Pp][Yy][Ii][Nn][Gg]*.md

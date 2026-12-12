@@ -1,0 +1,18 @@
+#ifndef BRINGUP_EARLY_REGISTERS_H
+#define BRINGUP_EARLY_REGISTERS_H
+/* Constants usable before C startup. platform.c checks them against CMSIS. */
+#define EARLY_PWR_CSR1 0x58024804
+#define EARLY_PWR_CR3 0x5802480c
+#define EARLY_PWR_ACTVOSRDY 0x2000
+#define EARLY_SUPPLY_MASK 7
+#define EARLY_SCUEN 4
+#define EARLY_LDOEN 2
+#define EARLY_RCC_CIFR 0x58024464
+#define EARLY_RCC_CICR 0x58024468
+#define EARLY_RCC_HSECSS 0x400
+#define EARLY_DBGMCU_IDCODE 0x5c001000
+#define EARLY_REV_Y_W 0x1003
+#define EARLY_AXI_TARG7_FN_MOD 0x51008108
+#define EARLY_VTOR 0xe000ed08
+#define EARLY_CFSR 0xe000ed28
+#endif
