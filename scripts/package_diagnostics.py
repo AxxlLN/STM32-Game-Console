@@ -38,6 +38,9 @@ def pack(source, diagnostics, fallback, sdk, output):
     }
     for name in ("Newlib-COPYING.txt", "GCC-COPYING.RUNTIME.txt", "GCC-COPYING3.txt"):
         licenses[f"licenses/{name}"] = (source / "licenses" / name).read_bytes()
+    freertos = source / "third_party/FreeRTOS-Kernel/LICENSE.md"
+    if freertos.is_file():
+        licenses["licenses/FreeRTOS-Kernel.txt"] = freertos.read_bytes()
     fatfs = (sdk / "Middlewares/Third_Party/FatFs/src/ff.c").read_bytes()
     licenses["licenses/FatFs.txt"] = fatfs[:fatfs.index(b"*/") + 2] + b"\n"
     cp437 = (sdk / "Middlewares/Third_Party/FatFs/src/option/ccsbcs.c").read_bytes()

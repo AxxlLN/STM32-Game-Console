@@ -97,8 +97,16 @@ if(HOST_TESTS)
     target_compile_features(console_integration_test PRIVATE c_std_11)
     target_compile_options(console_integration_test PRIVATE -Wall -Wextra -Werror)
     add_test(NAME console_integrated_storage COMMAND console_integration_test)
+    add_executable(system_read_policy_test tests/system_read_policy_test.c)
+    target_include_directories(system_read_policy_test PRIVATE system storage/include input/include)
+    target_compile_features(system_read_policy_test PRIVATE c_std_11)
+    target_compile_options(system_read_policy_test PRIVATE -Wall -Wextra -Werror)
+    add_test(NAME system_read_policy COMMAND system_read_policy_test)
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
+        add_test(NAME rtos_dump_decoder
+            COMMAND "${CMAKE_COMMAND}" -E env "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+                "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/rtos_dump_test.py")
         add_test(NAME console_dump_decoder
             COMMAND "${CMAKE_COMMAND}" -E env "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
                 "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/console_dump_test.py")
@@ -112,8 +120,8 @@ if(HOST_TESTS)
     return()
 endif()
 
-project(portableconsole VERSION 0.2.0 LANGUAGES C ASM)
-set(FIRMWARE_VERSION "v${PROJECT_VERSION}-hardware-bringup")
+project(portableconsole VERSION 0.3.0 LANGUAGES C ASM)
+set(FIRMWARE_VERSION "v${PROJECT_VERSION}-system-core")
 set(CONSOLE_INTEGRATED TRUE)
 set(GRAPHICS_SCK_HZ "40000000" CACHE STRING "LCD SPI clock in Hz")
 add_subdirectory(bringup)

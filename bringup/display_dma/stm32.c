@@ -1,3 +1,6 @@
+#ifdef CONSOLE_RTOS
+#include "system_core.h"
+#endif
 #include "diagnostics.h"
 #include "../platform.h"
 #include "../display_hw_spi/link.h"
@@ -352,6 +355,9 @@ static void dma_interrupt(void)
     (void)DMA1->LISR;
     __DSB();
     bringup_display_dma.irq_cycles += dma_hw_cycles() - start;
+#ifdef CONSOLE_RTOS
+    system_spi_irq();
+#endif
 }
 
 static uint32_t stream_control(void)
@@ -529,6 +535,13 @@ unsigned dma_hw_launch(const uint8_t *data, uint16_t count)
 #endif
     return 0;
 }
+
+#ifdef CONSOLE_RTOS
+bool dma_hw_prefilling(void)
+{
+    return prefill_phase!=PREFILL_NONE;
+}
+#endif
 
 unsigned dma_hw_status(unsigned *signals)
 {

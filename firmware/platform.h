@@ -9,6 +9,11 @@
 enum { CONSOLE_CPU_HZ=480000000 };
 void console_platform_start(void);
 void console_platform_publish(void);
+void console_storage_publish(void);
+void console_input_sample(uint32_t now_ms, uint32_t missed_periods);
+uint32_t console_poll_count(void);
+uint32_t console_poll_max(void);
+void console_spi_service(bool dma_completed);
 uint32_t console_ms(void);
 bool console_event(InputEvent *event);
 InputSnapshot console_input(void);

@@ -1,3 +1,6 @@
+#ifdef CONSOLE_RTOS
+#include "system_core.h"
+#endif
 #include "graphics_dma2d.h"
 #include "stm32h750xx.h"
 
@@ -73,6 +76,9 @@ static void interrupt(void)
     (void)DMA2D->ISR;
     __DSB();
     controller->irq_cycles += DWT->CYCCNT - start;
+#ifdef CONSOLE_RTOS
+    system_dma2d_irq();
+#endif
 }
 
 static void reset(void)

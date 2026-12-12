@@ -32,15 +32,19 @@ static StorageResult report(StorageResult result)
 void storage_idle(void)
 {
     if (job==CONSOLE_SD_COMBINED) console_observe_overlap(&overlap_spi,&overlap_dma2d);
+#ifndef CONSOLE_RTOS
     console_display_poll();
     if (job==CONSOLE_SD_COMBINED) console_combined_render();
+#endif
 }
 
 static void leave_file(StorageResult result)
 {
     ConsoleSdJob previous=job;
     job=CONSOLE_SD_IDLE;
+#ifndef CONSOLE_RTOS
     if (previous==CONSOLE_SD_COMBINED) console_combined_end();
+#endif
     if (file) {
         if (result!=ST_OK && previous==CONSOLE_SD_WRITE) storage_detach();
         else if (storage_get_status()) {
@@ -142,7 +146,9 @@ StorageResult console_sd_begin_read(bool combined)
     if (combined) {
         diag->combined_bps=diag->combined_ms=diag->combined_reads=diag->overlap_checks=0;
         diag->overlap_spi_reads=diag->overlap_dma2d_reads=0;
+#ifndef CONSOLE_RTOS
         console_combined_begin();
+#endif
         job=CONSOLE_SD_COMBINED;
     } else {
         diag->read_bps=0;

@@ -115,6 +115,15 @@ bringup_early_supply_error:
     cmp r1, r2
     blo .Lzero_stack
     dsb sy
+#ifdef CONSOLE_RTOS
+    /* Hard-float C may use CP10/CP11 before the scheduler starts. */
+    ldr r0, =0xe000ed88
+    ldr r1, [r0]
+    orr r1, r1, #(0xf << 20)
+    str r1, [r0]
+    dsb sy
+    isb sy
+#endif
     bl bringup_main
     b bringup_fault_stop
 .size Reset_Handler,.-Reset_Handler
